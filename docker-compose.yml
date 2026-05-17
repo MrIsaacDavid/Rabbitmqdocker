@@ -1,0 +1,99 @@
+version: "3.8"
+
+services:
+
+  rabbitmq:
+    image: rabbitmq:4.3.0-management-alpine
+    hostname: rabbitmq
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+      - "15692:15692"
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+    command: >
+      sh -c "
+      rabbitmq-plugins enable --offline rabbitmq_prometheus &&
+      rabbitmq-server
+      "
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    networks:
+      - rabbit_net
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  producer:
+    image: rabbitmq-producer
+    environment:
+      RABBIT_HOST: rabbitmq
+      RABBIT_PORT: 5672
+    depends_on:
+      - rabbitmq
+    networks:
+      - rabbit_net
+
+  consumer:
+    image: rabbitmq-consumer
+    environment:
+      RABBIT_HOST: rabbitmq
+      RABBIT_PORT: 5672
+    depends_on:
+      - rabbitmq
+    networks:
+      - rabbit_net
+    deploy:
+      replicas: 3
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 3
+
+  prometheus:
+    image: prom/prometheus:latest
+    hostname: prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus_data:/prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+    networks:
+      - rabbit_net
+
+  grafana:
+    image: grafana/grafana:11.0.0
+    ports:
+      - target: 3000
+        published: 3000
+        protocol: tcp
+        mode: host
+
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+
+    volumes:
+      - grafana_data:/var/lib/grafana
+
+    networks:
+      - rabbit_net
+
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: any
+
+volumes:
+  rabbitmq_data:
+  prometheus_data:
+  grafana_data:
+
+networks:
+  rabbit_net:
+    driver: overlay
